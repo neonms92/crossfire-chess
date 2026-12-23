@@ -132,10 +132,11 @@ export function defendersOf(target, grid, pieces) {
 export const isProtected = (target, grid, pieces) => defendersOf(target, grid, pieces).length > 0;
 
 // ---------- game setup ----------
-export function newGame(seed = (Math.random() * 2 ** 31) | 0) {
+// spawnBonus: rounds added to the round number when working out spawns (the difficulty setting).
+export function newGame(seed = (Math.random() * 2 ** 31) | 0, spawnBonus = 0) {
   const game = {
     seed, rng: seed, pieces: [], nextId: 1,
-    round: 1, turnIdx: 0, swapUsed: false, over: false, awaitingEnemy: false, overReason: '',
+    round: 1, spawnBonus: cleanSpawnBonus(spawnBonus), turnIdx: 0, swapUsed: false, over: false, awaitingEnemy: false, overReason: '',
     stats: Object.fromEntries(PLAYER_ORDER.map((id) => [id, { captures: 0, points: 0, defends: 0, lost: 0 }])),
     log: [], events: [], dust: [], pendingRespawn: [],
   };
@@ -686,6 +687,14 @@ export function previewEnemyMoves(game) {
 }
 
 // ---------- spawning ----------
+/** A whole number of rounds from 0 to the maximum, from whatever was typed or sent. */
+export function cleanSpawnBonus(n) {
+  return Math.min(CONFIG.spawn.maxBonusRounds, Math.max(0, Math.trunc(Number(n)) || 0));
+}
+
+/** The round the spawner works from: the real one plus the difficulty setting. */
+export const spawnRound = (game) => game.round + (game.spawnBonus || 0);
+
 export function spawnRate(round) {
   const s = CONFIG.spawn;
   return Math.min(s.rateMax, s.rateBase + s.rateGrowth * round);
@@ -728,15 +737,16 @@ function spawnOne(game, army, type) {
 }
 
 export function spawnPhase(game) {
-  const rate = spawnRate(game.round);
+  const round = spawnRound(game);
+  const rate = spawnRate(round);
   for (const army of ARMIES) {
     const count = Math.floor(rate) + (nextRandom(game) < rate % 1 ? 1 : 0);
     for (let i = 0; i < count; i++) {
-      const p = spawnOne(game, army, pickType(game, game.round, army));
+      const p = spawnOne(game, army, pickType(game, round, army));
       if (p) log(game, `${army} ${pieceName(p.type)} enters on ${sqName(p.x, p.y)}`);
     }
     // The separate pawn roll: no weights and no cap.
-    const pr = game.round * (CONFIG.spawn.pawnRatePerRound || 0);
+    const pr = round * (CONFIG.spawn.pawnRatePerRound || 0);
     const pawns = Math.floor(pr) + (nextRandom(game) < pr % 1 ? 1 : 0);
     for (let i = 0; i < pawns; i++) {
       const p = spawnOne(game, army, 'P');

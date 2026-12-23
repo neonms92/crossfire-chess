@@ -8,7 +8,7 @@
 import { PLAYER_ORDER } from './config.js';
 import {
   legalPlayerMoves, playerMove, passTurn, runEnemyTurn, canPass, currentPlayer, cloneGame, playerPiece,
-  boardFx, fxOnBoard,
+  boardFx, fxOnBoard, cleanSpawnBonus,
 } from './engine.js';
 
 export const COLORS = PLAYER_ORDER;
@@ -28,19 +28,25 @@ export class Table {
   /**
    * Rebuild a table from a history. Returns { table, frames } where frames is every state in order,
    * [{ state, enemy }], starting with the start position: what a replay steps through.
+   * Each move carries the spawn bonus it was played under; spawnBonus is the setting now.
    */
-  static fromHistory(start, moves) {
+  static fromHistory(start, moves, spawnBonus) {
     const table = new Table(cloneGame(start));
     const frames = [{ state: cloneGame(start) }];
     for (const m of moves) {
+      table.setSpawnBonus(m.spawnBonus);
       const res = table.apply(m);
       if (res.error) throw new Error('history does not replay: ' + res.error);
       frames.push(...res.frames);
     }
+    if (spawnBonus !== undefined) {
+      table.setSpawnBonus(spawnBonus);
+      frames[frames.length - 1].state.spawnBonus = table.game.spawnBonus;
+    }
     return { table, frames };
   }
 
-  history() { return { start: cloneGame(this.start), moves: this.moves.map((m) => ({ ...m })) }; }
+  history() { return { start: cloneGame(this.start), moves: this.moves.map((m) => ({ ...m })), spawnBonus: this.game.spawnBonus }; }
 
   info() {
     const top = this.undo[this.undo.length - 1];
@@ -58,6 +64,17 @@ export class Table {
     this.moves = [];
     this.v++;
     return { t: 'reset', state: cloneGame(game), ...this.info() };
+  }
+
+  /**
+   * Change the difficulty from the next spawn on. It is a setting, not a move: undo doesn't take
+   * it back, and requests already on their way stay valid (v doesn't change).
+   */
+  setSpawnBonus(n) {
+    const spawnBonus = cleanSpawnBonus(n);
+    this.game.spawnBonus = spawnBonus;
+    for (const u of this.undo) u.state.spawnBonus = spawnBonus;
+    return { t: 'spawnBonus', spawnBonus, ...this.info() };
   }
 
   /**
@@ -97,6 +114,7 @@ export class Table {
 
     const before = cloneGame(g);
     const move = action.t === 'move' ? { t: 'move', x: action.x, y: action.y } : { t: 'pass' };
+    move.spawnBonus = g.spawnBonus;
     this.moves.push(move);
     if (action.t === 'move') playerMove(g, action.x, action.y); else passTurn(g);
     const frames = [{ state: cloneGame(g) }];

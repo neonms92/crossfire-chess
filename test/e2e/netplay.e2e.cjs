@@ -100,9 +100,19 @@ function assert(c, m) { if (!c) throw new Error('FAIL: ' + m); console.log('ok -
   }
   await same(A, B, 'several rounds');
 
+  // The host's difficulty reaches the guest, who can't change it.
+  await A.click('#setbtn');
+  await A.fill('#spawnbonus', '40');
+  await B.waitForFunction(() => document.querySelector('#spawnbonus').value === '40');
+  await same(A, B, 'difficulty change');
+  assert(await B.locator('#spawnbonus').isDisabled(), 'guest cannot change the difficulty');
+  assert(await A.textContent('#spawncount') === await B.textContent('#spawncount'), 'same spawn count shown');
+  await A.screenshot({ path: SHOTS + '/net-host-settings.png' });
+
   // New game from the host reaches the guest.
   await A.click('#newgame');
   await same(A, B, 'new game');
+  assert(await B.evaluate(() => crossfire.game.spawnBonus) === 40, 'new game keeps the difficulty');
   assert(await B.locator('#newgame').isDisabled(), 'guest cannot start a new game');
   await B.click('#netbtn');
   await B.screenshot({ path: SHOTS + '/net-guest-dialog.png' });

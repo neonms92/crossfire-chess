@@ -2,7 +2,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import {
   newGame, playerMove, passTurn, runEnemyTurn, planArmyMoves, enemyPhase, legalPlayerMoves, currentPlayer, spawnPhase,
-  previewEnemyMoves, defenseLinks, defenseLineVisible, coloredThreats, boardFx, fxOnBoard,
+  previewEnemyMoves, defenseLinks, defenseLineVisible, coloredThreats, boardFx, fxOnBoard, cleanSpawnBonus,
 } from '../js/engine.js';
 
 const planFor = (g, army) => planArmyMoves(g, army).plans;
@@ -34,6 +34,23 @@ test('the extra pawn roll is uncapped: round 250 always brings at least two more
   g.round = 250;
   spawnPhase(g);
   for (const army of ['white', 'black']) assert.ok(g.pieces.filter((p) => p.side === army && p.type === 'P').length >= 2);
+});
+
+test('the spawn bonus spawns exactly what a later round would, and leaves the round alone', () => {
+  const spawned = (round, spawnBonus) => {
+    const g = emptyGame([{ side: 'red', type: 'K', x: 4, y: 4 }]);
+    Object.assign(g, { round, spawnBonus });
+    spawnPhase(g);
+    assert.equal(g.round, round);
+    return g.pieces;
+  };
+  assert.deepEqual(spawned(5, 60), spawned(65, 0));
+  assert.notDeepEqual(spawned(5, 60), spawned(5, 0));
+  assert.deepEqual(spawned(5, undefined), spawned(5, 0));
+});
+
+test('the spawn bonus is kept to whole rounds from 0 to 999', () => {
+  assert.deepEqual(['12', '', null, 'junk', -4, 3.9, 5000, Infinity].map(cleanSpawnBonus), [12, 0, 0, 0, 0, 3, 999, 999]);
 });
 
 test('en passant: a green pawn takes a black pawn on the square it skipped', () => {

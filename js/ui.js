@@ -2,7 +2,7 @@ import { CONFIG, PLAYER_ORDER } from './config.js';
 import {
   newGame, legalPlayerMoves, playerMove, passTurn, runEnemyTurn, previewEnemyMoves,
   currentPlayer, playerPiece, canPass, isDropping, boardFx, buildGrid, attackedSquares, isArmy, isColored,
-  spawnRate, averageSpawnValue, cloneGame, sqName,
+  spawnRate, averageSpawnValue, spawnRound, cleanSpawnBonus, cloneGame, sqName,
 } from './engine.js';
 import { Table, COLORS, randomRoom, rosterMessage, frameFx } from './netplay.js';
 import { Net } from './net.js';
@@ -58,7 +58,7 @@ let newGameWaiting = false; // guest who was replaying when the host started a n
 function rebuildRecord(h, state) {
   if (!h) return [{ state }];
   try {
-    const { frames } = Table.fromHistory(h.start, h.moves);
+    const { frames } = Table.fromHistory(h.start, h.moves, h.spawnBonus);
     if (JSON.stringify(frames[frames.length - 1].state) === JSON.stringify(state)) return frames;
     console.warn('history does not match the game; replay starts here');
   } catch (e) { console.warn(e); }
@@ -114,6 +114,7 @@ function enqueue(task) {
 }
 
 function show(msg) {
+  if (msg.t === 'spawnBonus') { showSpawnBonus(msg.spawnBonus); return; }
   latest = msg.frames ? msg.frames[msg.frames.length - 1].state : msg.state;
   enqueue(async () => {
     if (replay) {
@@ -140,6 +141,17 @@ function show(msg) {
   });
 }
 
+// The difficulty changed: nothing moves, but the current position now carries the new setting.
+function showSpawnBonus(spawnBonus) {
+  latest = { ...latest, spawnBonus };
+  enqueue(async () => {
+    const last = record[replayEnd()];
+    record[replayEnd()] = { ...last, state: { ...last.state, spawnBonus } };
+    if (hist) hist.spawnBonus = spawnBonus;
+    game = { ...game, spawnBonus };
+  });
+}
+
 // The host (or a solo player) made a change: send it to the guests and play it here.
 function publish(msg) {
   if (role === 'host') net.broadcast(msg);
@@ -162,7 +174,7 @@ function act(action) {
 
 function restart(seed) {
   if (role === 'guest') return;
-  publish(table.reset(newGame(seed)));
+  publish(table.reset(newGame(seed, spawnBonus)));
 }
 
 const myId = () => (role === 'guest' ? net && net.id : 'host');
@@ -488,7 +500,7 @@ window.addEventListener('popstate', () => {
 });
 $('copylog').addEventListener('click', async () => {
   const g = ended() ? record[replayEnd()].state : game; // during a replay, still the whole game's log
-  const text = [`Crossfire, seed ${g.seed}`, ...g.log].join('\n');
+  const text = [`Crossfire, seed ${g.seed}${g.spawnBonus ? `, spawns ${g.spawnBonus} rounds later` : ''}`, ...g.log].join('\n');
   try { await navigator.clipboard.writeText(text); toast('Log copied'); }
   catch {
     const ta = Object.assign(document.createElement('textarea'), { value: text });
@@ -525,6 +537,28 @@ $('turntint').addEventListener('change', () => {
   applyTint();
 });
 applyTint();
+// Difficulty: rounds added to the spawner's round number, remembered across visits. It applies
+// from the next spawn, or from the next game when this one is over. Guests see the host's.
+const BONUS_KEY = 'crossfire.spawnBonus';
+let spawnBonus = 0;
+try { spawnBonus = cleanSpawnBonus(localStorage.getItem(BONUS_KEY)); } catch (e) { /* storage blocked */ }
+$('spawnbonus').max = CONFIG.spawn.maxBonusRounds;
+$('spawnbonus').addEventListener('input', () => {
+  if (role === 'guest') return;
+  const n = cleanSpawnBonus($('spawnbonus').value);
+  if (n === spawnBonus) return;
+  spawnBonus = n;
+  try { localStorage.setItem(BONUS_KEY, n); } catch (e) { /* storage blocked */ }
+  if (!table.game.over) publish(table.setSpawnBonus(n));
+});
+$('spawnbonus').addEventListener('change', () => renderSpawnBonus(true));
+// Leaves the box alone while someone is typing in it, unless told to tidy it up.
+function renderSpawnBonus(tidy = false) {
+  const el = $('spawnbonus'), guest = role === 'guest';
+  el.disabled = guest;
+  $('spawnbonus-row').title = guest ? 'Only the host can change the difficulty' : '';
+  if (tidy || guest || document.activeElement !== el) el.value = guest ? game.spawnBonus || 0 : spawnBonus;
+}
 const armyTurnText = (side) => (side === 'black' ? "Black's turn" : "White's turn");
 // While an army's moves play, the banner names that army.
 function showArmyTurn(side) {
@@ -690,8 +724,9 @@ function render({ piecesToo = true, hideArrows = false } = {}) {
 
   const enemies = game.pieces.filter((p) => isArmy(p.side)).length;
   $('enemies').textContent = enemies;
-  $('spawncount').textContent = spawnRate(game.round).toFixed(2);
-  $('spawnvalue').textContent = averageSpawnValue(game.round).toFixed(2);
+  $('spawncount').textContent = spawnRate(spawnRound(game)).toFixed(2);
+  $('spawnvalue').textContent = averageSpawnValue(spawnRound(game)).toFixed(2);
+  renderSpawnBonus();
 
   const over = $('gameover');
   const card = ended() && (!busy || viewing);
@@ -840,12 +875,13 @@ function goSolo(text) {
     // Keep the history (for undo and replay) when it still leads to this position.
     if (hist && !newGameWaiting) {
       try {
-        const t = Table.fromHistory(hist.start, hist.moves).table;
+        const t = Table.fromHistory(hist.start, hist.moves, hist.spawnBonus).table;
         if (JSON.stringify(t.game) === JSON.stringify(table.game)) table = t;
       } catch (e) { console.warn(e); }
     }
     newGameWaiting = false;
     undoInfo = { ...table.info() };
+    spawnBonus = table.game.spawnBonus || 0; // carry on at the host's difficulty
   }
   role = 'solo';
   roster = [];
@@ -910,12 +946,12 @@ async function join(code) {
     if (!m || role === 'solo' && m.t !== 'sync' && m.t !== 'roster') return;
     if (m.t === 'roster') { roster = m.players; render(); return; }
     if (m.t === 'nack') { waiting = false; toast(m.reason); render(); return; }
-    if (['play', 'undo', 'reset', 'sync'].includes(m.t)) {
+    if (['play', 'undo', 'reset', 'sync', 'spawnBonus'].includes(m.t)) {
       // The host started a new game while this player was replaying the last one: let them finish
       // and offer a Join button (it asks the host for the game as it stands). Others just join.
       if (m.t === 'reset' && replay && !newGameWaiting) { newGameWaiting = true; toast('The host started a new game'); render(); return; }
       if (newGameWaiting && m.t !== 'sync') return;
-      waiting = false;
+      if (m.t !== 'spawnBonus') waiting = false; // a setting change doesn't answer a request
       show(m);
     }
   };
@@ -958,7 +994,7 @@ $('net-copy').addEventListener('click', async () => {
 $('netname').value = localStorage.getItem('crossfire-name') || '';
 
 // ---------- start ----------
-table = new Table(newGame(seedFromUrl()));
+table = new Table(newGame(seedFromUrl(), spawnBonus));
 show(table.sync());
 const joinCode = new URLSearchParams(location.search).get('join');
 if (joinCode) { $('net-code').value = joinCode.toUpperCase(); renderNet(); dlg.showModal(); }
@@ -971,7 +1007,7 @@ window.crossfire = {
   get replayFrames() { return record.length; },
   load(state) {
     if (role === 'guest') return;
-    const g = newGame(game.seed);
+    const g = newGame(game.seed, spawnBonus);
     Object.assign(g, state);
     publish(table.reset(g));
   },
