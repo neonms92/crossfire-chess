@@ -135,6 +135,9 @@ header { display: grid; grid-template-columns: minmax(max-content, 1fr) auto; co
 .dlg::backdrop { background: rgba(0,0,0,0.55); }
 .dlg h2 { color: var(--fg); font-size: 1.2rem; margin: 0 0 12px; padding-right: 36px; }
 .dlg .toggle { margin: 10px 0; }
+.spawnbonus { flex-wrap: wrap; }
+.spawnbonus input { width: 4.5em; background: #2a2d34; color: var(--fg); border: 1px solid #555; border-radius: 4px; padding: 6px; font: inherit; }
+.spawnbonus input:disabled { opacity: 0.6; }
 #logdlg { width: min(92vw, 560px); }
 /* While a dialog is open, show nothing else of the page. */
 body:has(dialog.pagedlg[open]) > :is(header, main) { visibility: hidden; }

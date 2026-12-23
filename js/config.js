@@ -90,6 +90,9 @@ export const CONFIG = {
       Q: (r) => (r >= 18 ? (r - 17) * 0.25 : 0),
       K: (r) => (r >= 25 ? (r - 24) * 0.5 : 0),
     },
+    // Difficulty: the "rounds later" box in Settings adds up to this many rounds to the
+    // round number used for all of the above (see spawnRound in engine.js).
+    maxBonusRounds: 999,
     // At most this many kings per army on the board at once.
     maxKingsPerArmy: 1,
   },

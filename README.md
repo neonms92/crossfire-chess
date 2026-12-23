@@ -61,6 +61,10 @@ For testing: `?signal=127.0.0.1:9000` points at a local PeerServer (`npx peerjs 
 All balance numbers live in [`js/config.js`](js/config.js): starting squares, piece values,
 spawn rate curve, which piece types unlock when, pawn promotion, and the protected-capture rule.
 
+The difficulty box in Settings adds rounds to the round number the spawner uses (spawn count, piece
+types and the extra pawn roll), without changing the round shown. It applies from the next spawn and
+to new games; in network play the host's setting counts.
+
 ## Code
 
 - `js/engine.js`: rules, enemy AI, simultaneous move resolution, spawning (no DOM).

@@ -136,6 +136,30 @@ test('the history (start + standing moves, undone ones dropped) rebuilds every f
   assert.deepEqual(t.sync().history.moves, []);
 });
 
+test('changing the difficulty mid-game survives undo and rebuilds from the history', () => {
+  const t = new Table(newGame(31, 4));
+  assert.equal(t.game.spawnBonus, 4);
+  const play = () => { const r = t.apply(firstMove(t.game)); assert.ok(!r.error, r.error); };
+  for (let i = 0; i < 5; i++) play();
+  const v = t.v;
+  assert.equal(t.setSpawnBonus(80).spawnBonus, 80);
+  assert.equal(t.v, v);
+  t.apply({ t: 'undo' });
+  assert.equal(t.game.spawnBonus, 80, 'undo keeps the setting');
+  for (let i = 0; i < 4; i++) play();
+  t.setSpawnBonus(10); // after the last move
+  const h = t.sync().history;
+  const { table, frames } = Table.fromHistory(h.start, h.moves, h.spawnBonus);
+  assert.deepEqual(table.game, t.game);
+  assert.deepEqual(table.undo, t.undo);
+  assert.deepEqual(frames[frames.length - 1].state, t.game);
+  // A guest can't slip its own bonus in with a move.
+  const u = new Table(newGame(31, 10));
+  assert.ok(!u.apply({ ...firstMove(u.game), spawnBonus: 500 }).error);
+  assert.equal(u.moves[0].spawnBonus, 10);
+  assert.equal(u.game.spawnBonus, 10);
+});
+
 test('replay frames keep their panic, sweat and intent; the game-over frame keeps the last ones seen', () => {
   const g = newGame(1);
   g.pieces = [
