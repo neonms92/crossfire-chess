@@ -46,6 +46,20 @@ export class Table {
     return { table, frames };
   }
 
+  /**
+   * A table to carry on from { state, history } (what sync() sends). The history, needed for undo
+   * and replays, is dropped if it no longer leads to that state (say, the rules changed since).
+   */
+  static restore({ state, history }) {
+    if (history) {
+      try {
+        const { table } = Table.fromHistory(history.start, history.moves, history.spawnBonus);
+        if (JSON.stringify(table.game) === JSON.stringify(state)) return table;
+      } catch (e) { console.warn(e); }
+    }
+    return new Table(cloneGame(state));
+  }
+
   history() { return { start: cloneGame(this.start), moves: this.moves.map((m) => ({ ...m })), spawnBonus: this.game.spawnBonus }; }
 
   info() {

@@ -47,9 +47,18 @@ function take(st, d, deliver) {
   deliver(m);
 }
 
+// When the other page dies without a goodbye (a crash, a killed tab), the browser marks the connection
+// failed, but PeerJS watches only the ICE state, which can stay "disconnected". Close it ourselves.
+function closeWhenDead(conn) {
+  const pc = conn.peerConnection;
+  pc?.addEventListener('connectionstatechange', () => { if (pc.connectionState === 'failed') conn.close(); });
+}
+
 export class Net {
   constructor() {
     this.peer = null;
+    this.peers = new Set(); // every Peer still to be cleaned up (changing the room code leaves the old one behind)
+    this.room = '';
     this.isHost = false;
     this.clients = new Map(); // remote peer id -> { conn, meta }
     this.conn = null;         // guest side: the connection to the host
@@ -75,22 +84,50 @@ export class Net {
     this.clients.clear();
     try { this.conn?.close(); } catch { /* gone */ }
     this.conn = null;
-    if (this.peer && !this.peer.destroyed) this.peer.destroy();
+    for (const p of this.peers) if (!p.destroyed) p.destroy();
+    this.peers.clear();
     this.peer = null;
   }
 
-  host(room) {
+  /**
+   * Open a room. Called again with another code, it moves there: players already connected stay,
+   * and the old code stops working. If it fails, the room open before (if any) is left as it was.
+   *
+   * token is a secret that goes with the code. After a crash the signaling server can go on
+   * thinking the old page is there for a minute or so, and only the same token gets the code back.
+   * It then hands the code over without saying so. Giving up after timeoutMs frees the code, and
+   * the next try registers normally.
+   */
+  host(room, token, timeoutMs = 20000) {
     this.isHost = true;
+    this.room = room;
     return new Promise((resolve, reject) => {
-      const peer = this.peer = new Peer(Net.peerId(room), peerOptions());
+      const peer = new Peer(Net.peerId(room), { ...peerOptions(), ...(token ? { token } : {}) });
+      this.peers.add(peer);
       let opened = false;
-      peer.on('open', () => { opened = true; resolve(); });
+      const drop = () => { clearTimeout(timer); this.peers.delete(peer); if (!peer.destroyed) peer.destroy(); };
+      const fail = (e) => { drop(); reject(e); };
+      const timer = setTimeout(() => fail(Object.assign(new Error('no answer from the matchmaking server'), { type: 'timeout' })), timeoutMs);
+      const open = () => {
+        if (opened) return;
+        if (this.room !== room) { fail(new Error('the room code changed')); return; }
+        opened = true;
+        clearTimeout(timer);
+        const old = this.peer;
+        this.peer = peer;
+        if (old && !old.destroyed) old.disconnect(); // from signaling only: its players stay connected
+        resolve();
+      };
+      peer.on('open', open);
       // Before the room is registered any error is fatal; afterwards guests stay connected without signaling.
-      peer.on('error', (e) => { if (!opened) { peer.destroy(); reject(e); } else console.warn('signaling:', e.type); });
-      peer.on('disconnected', () => { if (opened) setTimeout(() => { if (!peer.destroyed && peer.disconnected) peer.reconnect(); }, 5000); });
+      peer.on('error', (e) => { if (!opened) fail(e); else console.warn('signaling:', e.type); });
+      peer.on('disconnected', () => {
+        if (opened) setTimeout(() => { if (this.peer === peer && !peer.destroyed && peer.disconnected) peer.reconnect(); }, 5000);
+      });
       peer.on('connection', (conn) => {
+        open(); // someone found us, so the room is open whatever the server said
         const key = conn.peer, c = { conn, meta: conn.metadata || {} }, rx = {};
-        conn.on('open', () => { this.clients.set(key, c); this.onJoin(key, c); });
+        conn.on('open', () => { closeWhenDead(conn); this.clients.set(key, c); this.onJoin(key, c); });
         conn.on('data', (d) => take(rx, d, (m) => this.onClientData(key, c, m)));
         const gone = () => { if (this.clients.get(key) === c) { this.clients.delete(key); this.onLeave(key, c); } };
         conn.on('close', gone); conn.on('error', gone);
@@ -102,6 +139,7 @@ export class Net {
     this.isHost = false;
     return new Promise((resolve, reject) => {
       const peer = this.peer = new Peer(undefined, peerOptions());
+      this.peers.add(peer);
       let done = false;
       const fail = (e) => { if (!done) { done = true; clearTimeout(timer); reject(e); } };
       const timer = setTimeout(() => fail(new Error('timed out: the host may be unreachable from your network')), timeoutMs);
@@ -112,7 +150,7 @@ export class Net {
         const rx = {};
         let open = false;
         const lost = () => { if (open) { open = false; this.onLost(); } };
-        conn.on('open', () => { if (done) return; open = done = true; clearTimeout(timer); resolve(); });
+        conn.on('open', () => { if (done) return; open = done = true; clearTimeout(timer); closeWhenDead(conn); resolve(); });
         conn.on('data', (d) => take(rx, d, (m) => this.onHostData(m)));
         conn.on('close', lost);
         conn.on('error', (e) => { fail(e); lost(); });

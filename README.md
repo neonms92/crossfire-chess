@@ -22,6 +22,9 @@ Click 📡 at any point in a game. **Host this game** gives a five-letter room c
 link; friends **Join** with the code and pick up the game as it stands. The host ticks which of the
 four colors each player may move (several players can share a color; the host starts with all four).
 
+Each browser keeps the same room code for every game it hosts, so one invite link always works while
+that browser is hosting. **New code** replaces it: players in the room stay, old links stop working.
+
 It works the way [Arborism](https://github.com/neonms92/arborism)'s netplay does: PeerJS
 (`vendor/peerjs`, copied from Arborism) uses the free public PeerJS signaling server to introduce
 the browsers, then a WebRTC data channel carries the game directly between them. No game server.
@@ -29,7 +32,12 @@ the browsers, then a WebRTC data channel carries the game directly between them.
 The host is authoritative (`js/netplay.js`). A guest sends a move, pass or undo request; the host
 checks it against the real game and the guest's colors, then sends every screen the resulting
 states and engine events, which each screen animates the same way. Only the host can start a new
-game. If the host leaves, guests keep playing on their own from that position.
+game. When the host presses **Stop hosting**, guests keep playing on their own from that position.
+
+The host's browser saves the room (game, code, everyone's colors) at every change. Reloading the
+host's page reopens it, and so does joining your own code or opening your own invite link, or
+pressing Reopen on a later visit. Guests wait meanwhile, or choose to play on alone. If another tab
+already has the room open, that tab joins as a guest. The saved room exists only in that browser.
 
 A guest whose connection drops, or whose page reloads, reconnects by itself and gets the game as it
 now stands. The host remembers each player's colors for as long as the room is open, by a random key

@@ -35,7 +35,8 @@
     </section>
     <aside class="panel">
       <div id="turn" class="turn"></div>
-      <div id="netlost" class="netlost" role="status" hidden><span>Connection lost. Reconnecting…</span> <button id="netlost-solo">Play on alone</button></div>
+      <div id="netlost" class="netlost" role="status" hidden><span id="netlost-text"></span> <button id="netlost-solo">Play on alone</button></div>
+      <div id="netsaved" class="netlost" hidden><span>You were hosting a game in room <strong id="netsaved-room"></strong>.</span> <span class="netbtns"><button id="netsaved-open">Reopen</button> <button id="netsaved-end">End it</button></span></div>
       <div id="gameover" class="gameover hidden"></div>
       <div class="buttons">
         <button id="pass">Pass turn</button>
@@ -91,8 +92,10 @@
     <label class="netname">Your name <input id="netname" maxlength="20" placeholder="Player" autocomplete="nickname"></label>
     <div id="net-idle">
       <div id="net-hostbox">
+        <button id="net-reopen" class="big" hidden>Reopen my room</button>
         <button id="net-host" class="big">Host this game</button>
         <p class="hint">Friends join the game as it stands. You choose which colors each of them moves.</p>
+        <p class="mycode">Your room code: <strong id="net-mycode"></strong> <button class="newcode" type="button">New code</button></p>
       </div>
       <div class="joinrow">
         <input id="net-code" placeholder="Room code" maxlength="8" autocapitalize="characters" autocomplete="off" spellcheck="false">
@@ -101,7 +104,7 @@
       <p class="hint">Joining swaps your board for the host's game.</p>
     </div>
     <div id="net-live" hidden>
-      <div class="room">Room <strong id="net-room"></strong></div>
+      <div class="room">Room <strong id="net-room"></strong> <button id="net-newcode" class="newcode" type="button">New code</button></div>
       <div class="linkrow"><input id="net-link" readonly aria-label="Invite link"><button id="net-copy" title="Copy a link that opens this game with the room code filled in">🔗 Share</button></div>
       <table class="roster">
         <thead><tr><th>Player</th><th><span class="dot red" title="Red"></span></th><th><span class="dot blue" title="Blue"></span></th><th><span class="dot yellow" title="Yellow"></span></th><th><span class="dot green" title="Green"></span></th></tr></thead>
