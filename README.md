@@ -31,6 +31,10 @@ checks it against the real game and the guest's colors, then sends every screen 
 states and engine events, which each screen animates the same way. Only the host can start a new
 game. If the host leaves, guests keep playing on their own from that position.
 
+A guest whose connection drops, or whose page reloads, reconnects by itself and gets the game as it
+now stands. The host remembers each player's colors for as long as the room is open, by a random key
+kept in the player's browser, so anyone who comes back can move the same pieces as before.
+
 For testing: `?signal=127.0.0.1:9000` points at a local PeerServer (`npx peerjs --port 9000`), and
 `?ice=[...]` sets STUN/TURN servers.
 

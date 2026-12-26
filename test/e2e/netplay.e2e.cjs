@@ -20,6 +20,11 @@ function assert(c, m) { if (!c) throw new Error('FAIL: ' + m); console.log('ok -
       if (!fs.existsSync(f)) return route.fulfill({ status: 404, body: '' });
       route.fulfill({ status: 200, contentType: types[path.extname(f)] || 'application/octet-stream', body: fs.readFileSync(f) });
     });
+    // Keep hold of the page's WebRTC connections, so the test can cut them.
+    await ctx.addInitScript(() => {
+      const Real = window.RTCPeerConnection, pcs = window.testPcs = [];
+      window.RTCPeerConnection = class extends Real { constructor(...a) { super(...a); pcs.push(this); } };
+    });
     const page = await ctx.newPage();
     page.on('pageerror', (e) => console.log('PAGEERROR', e.message));
     page.on('console', (m) => { if (m.type() === 'error') console.log('CONSOLE', m.text()); });
@@ -36,7 +41,8 @@ function assert(c, m) { if (!c) throw new Error('FAIL: ' + m); console.log('ok -
     assert(await domPieces(a) === await domPieces(b), what + ': same pieces on screen');
   };
 
-  const A = await mk(), B = await mk();
+  const A = await mk();
+  let B = await mk();
   await A.goto('http://127.0.0.1:8123/?seed=42&signal=127.0.0.1:9000');
   await idle(A);
   // Mid-game: red moves solo before anyone hosts.
@@ -51,17 +57,22 @@ function assert(c, m) { if (!c) throw new Error('FAIL: ' + m); console.log('ok -
   await B.goto(`http://127.0.0.1:8123/?seed=7&signal=127.0.0.1:9000&join=${code.toLowerCase()}`);
   assert(await B.locator('#netdlg').evaluate((d) => d.open), 'invite link opens the dialog');
   assert(await B.inputValue('#net-code') === code, 'invite link fills the code');
+  assert(await B.locator('#net-host').isHidden(), 'invite link hides the host button');
+  await B.keyboard.press('Escape');
+  await B.click('#netbtn');
+  assert(await B.locator('#net-host').isVisible(), 'opening the dialog by hand shows it again');
   await B.fill('#netname', 'Guesty');
   await B.click('#net-join');
-  await B.waitForFunction(() => crossfire.role === 'guest' && !document.querySelector('#net-live').hidden, null, { timeout: 15000 });
+  await B.waitForFunction(() => crossfire.role === 'guest' && !document.querySelector('#netdlg').open, null, { timeout: 15000 });
   await A.waitForFunction(() => document.querySelectorAll('#net-roster tr').length === 2);
   await same(A, B, 'guest synced mid-game');
   assert((await B.evaluate(() => crossfire.game.seed)) === 42, 'guest has the host seed');
   assert(await A.locator('#undo').textContent() === 'Undo (1)', 'host kept its undo');
   await A.screenshot({ path: SHOTS + '/net-host-dialog.png' });
 
+  assert(!await B.locator('#netdlg').evaluate((d) => d.open), 'joining closes the dialog');
+
   // Guest has no colors yet.
-  await B.keyboard.press('Escape');
   assert(await B.locator('.board .sq.target').count() === 0, 'guest without colors sees no move targets');
   assert((await B.textContent('#turn')).includes('waiting for Hosty'), 'guest sees who it waits for: ' + await B.textContent('#turn'));
 
@@ -100,6 +111,45 @@ function assert(c, m) { if (!c) throw new Error('FAIL: ' + m); console.log('ok -
   }
   await same(A, B, 'several rounds');
 
+  // Dropped connections: the guest comes back by itself, with its colors.
+  const colors = (p) => p.evaluate(() => [...document.querySelectorAll('#net-roster tr')].map((r) => [...r.querySelectorAll('input:checked')].map((i) => i.dataset.color).join()));
+  const back = async (what) => {
+    await B.waitForFunction(() => crossfire.role === 'guest' && document.querySelector('#netlost').hidden && document.querySelectorAll('#net-roster tr').length === 2, null, { timeout: 40000 });
+    await A.waitForFunction(() => document.querySelectorAll('#net-roster tr').length === 2);
+    await sleep(300);
+    await same(A, B, what);
+    const c = await colors(A);
+    assert(c[1] === 'blue', what + ': guest still has blue (' + c.join(' / ') + ')');
+    assert((await colors(B))[1] === 'blue', what + ': and knows it');
+  };
+  await A.evaluate(() => testPcs.forEach((pc) => pc.close()));
+  await B.locator('#netlost').waitFor({ state: 'visible', timeout: 40000 });
+  assert(await B.locator('.board .sq.target').count() === 0, 'no moves while disconnected');
+  await B.screenshot({ path: SHOTS + '/net-guest-reconnecting.png' });
+  if (await A.locator('.board .sq.target').count()) await clickTarget(A); // the game goes on meanwhile
+  await back('after a drop');
+  B.once('dialog', (d) => d.accept());
+  await B.reload();
+  await back('after a reload');
+  // Closed tab, then the invite link again in a new one.
+  const link = await A.inputValue('#net-link');
+  const ctxB = B.context();
+  await B.close();
+  B = await ctxB.newPage();
+  B.on('pageerror', (e) => console.log('PAGEERROR', e.message));
+  await B.goto(link);
+  await B.click('#net-join');
+  await back('after reopening the link');
+  // A second tab of the same browser is another player, not a returning one.
+  const C = await ctxB.newPage();
+  await C.goto(link);
+  await C.click('#net-join');
+  await A.waitForFunction(() => document.querySelectorAll('#net-roster tr').length === 3);
+  await sleep(300);
+  assert((await colors(A)).slice(1).join('/') === 'blue/', 'second tab joins as a new player');
+  await C.evaluate(() => document.querySelector('#net-leave').click());
+  await A.waitForFunction(() => document.querySelectorAll('#net-roster tr').length === 2);
+
   // The host's difficulty reaches the guest, who can't change it.
   await A.click('#setbtn');
   await A.fill('#spawnbonus', '40');
@@ -121,6 +171,7 @@ function assert(c, m) { if (!c) throw new Error('FAIL: ' + m); console.log('ok -
   // Host leaves: guest keeps playing solo.
   await A.click('#netbtn');
   await A.click('#net-leave');
+  assert(await A.locator('#net-host').isVisible(), 'host can host again');
   await B.waitForFunction(() => crossfire.role === 'solo', null, { timeout: 15000 });
   assert(await B.locator('.board .sq.target').count() > 0, 'guest plays on alone');
   await clickTarget(B); await idle(B);
