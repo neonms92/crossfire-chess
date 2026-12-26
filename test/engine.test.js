@@ -18,8 +18,8 @@ test('starting position and turn order', () => {
   const g = newGame(42);
   const colored = g.pieces.filter((p) => !['white', 'black'].includes(p.side));
   assert.equal(colored.length, 4);
-  assert.equal(g.pieces.filter((p) => p.side === 'white' && p.x === 0).length, 3);
-  assert.equal(g.pieces.filter((p) => p.side === 'black' && p.x === 7).length, 3);
+  assert.equal(g.pieces.filter((p) => p.side === 'white' && p.y === 0).length, 3);
+  assert.equal(g.pieces.filter((p) => p.side === 'black' && p.y === 7).length, 3);
   const order = [];
   for (let i = 0; i < 4; i++) { order.push(currentPlayer(g)); passTurn(g, true); }
   assert.deepEqual(order, ['red', 'blue', 'yellow', 'green']);
@@ -115,18 +115,37 @@ test('en passant window closes once the double-stepper has moved on', () => {
   assert.equal(g.pieces.find((p) => p.side === 'green').ep, undefined);
 });
 
-test('white pawn moves right, black pawn moves left, two squares on their first move', () => {
+test('white pawn moves up, black pawn moves down, two squares on their first move', () => {
   const g = emptyGame([
-    { side: 'red', type: 'K', x: 4, y: 7 },
+    { side: 'red', type: 'K', x: 7, y: 4 },
     { side: 'white', type: 'P', x: 0, y: 0 },
-    { side: 'black', type: 'P', x: 7, y: 0 },
+    { side: 'black', type: 'P', x: 0, y: 7 },
   ]);
   g.awaitingEnemy = true; runEnemyTurn(g);
   const white = g.pieces.find((p) => p.id === 2), black = g.pieces.find((p) => p.id === 3);
-  assert.deepEqual([white.x, white.y], [2, 0]);
-  assert.deepEqual([black.x, black.y], [5, 0]);
+  assert.deepEqual([white.x, white.y], [0, 2]);
+  assert.deepEqual([black.x, black.y], [0, 5]);
   enemyPhase(g); // second move: one square
-  assert.deepEqual([white.x, black.x], [3, 4]);
+  assert.deepEqual([white.y, black.y], [3, 4]);
+});
+
+test('pawns crossing the board promote: white on rank 8, black on rank 1', () => {
+  const g = emptyGame([
+    { side: 'red', type: 'K', x: 7, y: 4 },
+    { side: 'white', type: 'P', x: 0, y: 6, moved: true },
+    { side: 'black', type: 'P', x: 3, y: 1, moved: true },
+    { side: 'white', type: 'P', x: 5, y: 0, moved: true }, // on rank 1, but that is where white starts
+  ]);
+  enemyPhase(g);
+  assert.deepEqual(g.pieces.slice(1).map((p) => [p.type, p.x, p.y]), [['Q', 0, 7], ['Q', 3, 0], ['P', 5, 1]]);
+});
+
+test('spawns arrive on rank 1 for white and rank 8 for black', () => {
+  const g = emptyGame([{ side: 'red', type: 'K', x: 4, y: 4 }]);
+  g.round = 250;
+  spawnPhase(g);
+  assert.ok(g.pieces.filter((p) => p.side === 'white').every((p) => p.y === 0));
+  assert.ok(g.pieces.filter((p) => p.side === 'black').every((p) => p.y === 7));
 });
 
 test('colored pawn can step two squares on its first move only', () => {
@@ -242,28 +261,28 @@ test('white moves before black, and black plans against the new board', () => {
 });
 
 test('each enemy picks its move from the board as it stands at its turn', () => {
-  // Black pawns on f1 and h1, both unmoved. f1 goes first (older), clearing the way, so
-  // h1 then double-steps onto f1 instead of the single step it would have planned before.
+  // Black pawns on a6 and a8, both unmoved. a6 goes first (older), clearing the way, so
+  // a8 then double-steps onto a6 instead of the single step it would have planned before.
   const g = emptyGame([
-    { side: 'red', type: 'K', x: 4, y: 7 },
-    { side: 'black', type: 'P', x: 5, y: 0 },
-    { side: 'black', type: 'P', x: 7, y: 0 },
+    { side: 'red', type: 'K', x: 7, y: 4 },
+    { side: 'black', type: 'P', x: 0, y: 5 },
+    { side: 'black', type: 'P', x: 0, y: 7 },
   ]);
-  const arrows = previewEnemyMoves(g).filter((m) => m.side === 'black').map((m) => [m.id, m.to.x]);
+  const arrows = previewEnemyMoves(g).filter((m) => m.side === 'black').map((m) => [m.id, m.to.y]);
   assert.deepEqual(arrows, [[2, 3], [3, 5]]); // the preview shows the same thing
   enemyPhase(g);
-  assert.deepEqual(g.pieces.filter((p) => p.side === 'black').map((p) => [p.x, p.y]), [[3, 0], [5, 0]]);
+  assert.deepEqual(g.pieces.filter((p) => p.side === 'black').map((p) => [p.x, p.y]), [[0, 3], [0, 5]]);
 });
 
 test('an enemy boxed in by a friend moves once the friend has moved', () => {
-  // White pawn a1 is stuck behind b1. b1 double-steps to d1, then a1 double-steps to c1.
+  // White pawn a1 is stuck behind a2. a2 double-steps to a4, then a1 double-steps to a3.
   const g = emptyGame([
-    { side: 'red', type: 'K', x: 4, y: 7 },
+    { side: 'red', type: 'K', x: 7, y: 4 },
     { side: 'white', type: 'P', x: 0, y: 0 },
-    { side: 'white', type: 'P', x: 1, y: 0 },
+    { side: 'white', type: 'P', x: 0, y: 1 },
   ]);
   enemyPhase(g);
-  assert.deepEqual(g.pieces.filter((p) => p.side === 'white').map((p) => [p.x, p.y]), [[2, 0], [3, 0]]);
+  assert.deepEqual(g.pieces.filter((p) => p.side === 'white').map((p) => [p.x, p.y]), [[0, 2], [0, 3]]);
 });
 
 test('captured players drop a pawn back in on their next turn and promote on rank 8', () => {
@@ -365,11 +384,11 @@ test('two enemies chasing one target: cheaper attacker takes it, the other moves
 test('pawn chains advance together', () => {
   const g = emptyGame([
     { side: 'red', type: 'K', x: 7, y: 7 },
-    { side: 'white', type: 'P', x: 1, y: 0, moved: true },
+    { side: 'white', type: 'P', x: 0, y: 1, moved: true },
     { side: 'white', type: 'P', x: 0, y: 0, moved: true },
   ]);
   enemyPhase(g);
-  assert.deepEqual(g.pieces.filter((p) => p.side === 'white').map((p) => p.x).sort(), [1, 2]);
+  assert.deepEqual(g.pieces.filter((p) => p.side === 'white').map((p) => p.y).sort(), [1, 2]);
 });
 
 test('player can capture enemies, not teammates', () => {
@@ -548,7 +567,7 @@ test('intent preview shows every possible attack on a colored piece', () => {
 test('an army king taken by the other army brings its whole army down, with no player credit', () => {
   const g = emptyGame([
     { side: 'red', type: 'K', x: 7, y: 7 },
-    { side: 'white', type: 'P', x: 3, y: 2 },  // d3 pawn takes e4? white pawns capture toward +x: e4 / e2
+    { side: 'white', type: 'P', x: 3, y: 2 },  // d3 pawn takes e4
     { side: 'black', type: 'K', x: 4, y: 3 },  // e4
     { side: 'black', type: 'R', x: 7, y: 0 },
     { side: 'black', type: 'P', x: 6, y: 5 },

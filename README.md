@@ -1,8 +1,8 @@
 # Crossfire
 
 A 4-player co-op PvE chess experiment. A green knight, yellow bishop, blue rook and red king
-start on the four center squares. White pieces pour in from the left edge and black pieces
-from the right, growing more numerous and more valuable each round. Keep the red king alive.
+start on the four center squares. White pieces pour in from the bottom edge and black pieces
+from the top, growing more numerous and more valuable each round. Keep the red king alive.
 
 ## Play
 
@@ -49,11 +49,12 @@ For testing: `?signal=127.0.0.1:9000` points at a local PeerServer (`npx peerjs 
 - Otherwise pawns push forward and other pieces close in on the nearest colored piece.
   Enemy pawns that cross the board become queens.
 - Any pawn may move two squares on its first move. A hostile pawn can then take it en passant, on the
-  square it skipped, until the double-stepper's side moves again. Army pawns march sideways, so a
-  white or black pawn can catch a colored pawn this way from beside the square it started on; the
-  log says "takes green pawn on f3 en passant, landing on f2".
+  square it skipped, until the double-stepper's side moves again. White and
+  colored pawns both march up the board, so a white pawn can catch a colored pawn this way (or the
+  reverse) from beside the square it started on; the log says "takes green pawn on f3 en passant,
+  landing on f2".
 - The game ends when the red king is captured. Another captured player returns as a pawn of their
-  color on rank 1 and becomes their original piece again on reaching rank 8.
+  color on rank 1 (White's side) and becomes their original piece again on reaching rank 8.
 - From round 25 the armies can bring a king, more often as the game goes on. A player who takes an army's king takes that whole army.
 - Stats per player: captures, points, defends (each time an enemy moves wishing it could have taken
   a piece this player was guarding), and times lost.
