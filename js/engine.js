@@ -41,9 +41,9 @@ export function friendly(a, b) {
   return a.side === b.side;
 }
 
-// Army pawns march sideways across the board; colored pawns march up it.
+// Which way a pawn marches along y: white and colored pawns up the board, black pawns down it.
 export function pawnDir(p) {
-  return isArmy(p.side) ? { dx: CONFIG.armies[p.side].dir, dy: 0 } : { dx: 0, dy: 1 };
+  return isArmy(p.side) ? CONFIG.armies[p.side].dir : 1;
 }
 
 // A pawn that moves two squares can be taken en passant on the square it skipped, until its
@@ -83,11 +83,9 @@ export function attackedSquares(p, grid) {
     case 'Q': return slideTargets(p, grid, [...ORTHO, ...DIAG], N);
     case 'K': return slideTargets(p, grid, [...ORTHO, ...DIAG], 1);
     case 'P': {
-      const { dx, dy } = pawnDir(p);
-      // Diagonally forward: step forward, then one square either side.
-      const sides = dx ? [{ x: p.x + dx, y: p.y + 1 }, { x: p.x + dx, y: p.y - 1 }]
-        : [{ x: p.x + 1, y: p.y + dy }, { x: p.x - 1, y: p.y + dy }];
-      return sides.filter((s) => inBounds(s.x, s.y));
+      // Diagonally forward.
+      const y = p.y + pawnDir(p);
+      return [{ x: p.x + 1, y }, { x: p.x - 1, y }].filter((s) => inBounds(s.x, s.y));
     }
   }
   return [];
@@ -97,13 +95,11 @@ export function attackedSquares(p, grid) {
 export function movesFor(p, grid) {
   const out = [];
   if (p.type === 'P') {
-    const { dx, dy } = pawnDir(p);
-    const fx = p.x + dx, fy = p.y + dy;
-    if (inBounds(fx, fy) && !grid[fx][fy]) {
-      out.push({ x: fx, y: fy, capture: null });
+    const { x } = p, dy = pawnDir(p), y1 = p.y + dy, y2 = y1 + dy;
+    if (inBounds(x, y1) && !grid[x][y1]) {
+      out.push({ x, y: y1, capture: null });
       // First move: up to two squares forward, if both are empty.
-      const fx2 = fx + dx, fy2 = fy + dy;
-      if (!p.moved && CONFIG.pawnDoubleStep && inBounds(fx2, fy2) && !grid[fx2][fy2]) out.push({ x: fx2, y: fy2, capture: null });
+      if (!p.moved && CONFIG.pawnDoubleStep && inBounds(x, y2) && !grid[x][y2]) out.push({ x, y: y2, capture: null });
     }
     for (const s of attackedSquares(p, grid)) {
       const t = grid[s.x][s.y];
@@ -147,7 +143,7 @@ export function newGame(seed = (Math.random() * 2 ** 31) | 0, spawnBonus = 0) {
   for (const army of ARMIES) {
     const placed = [];
     for (let i = 0; i < CONFIG.spawn.initialPawns; i++) { const p = spawnOne(game, army, 'P'); if (p) placed.push(p); }
-    placed.sort((a, b) => a.y - b.y);
+    placed.sort((a, b) => a.x - b.x);
     log(game, `${army} pawns start on ${placed.map((p) => sqName(p.x, p.y)).join(', ')}`);
   }
   game.events = [];
@@ -467,7 +463,7 @@ export function planArmyMoves(game, army, done = new Set()) {
       ranked = quiet.sort((a, b) => (Math.abs(b.x - p.x) + Math.abs(b.y - p.y)) - (Math.abs(a.x - p.x) + Math.abs(a.y - p.y)));
     } else {
       const dir = CONFIG.armies[p.side].dir;
-      const score = (x, y) => (colored.length ? 10 * Math.min(...colored.map((c) => Math.max(Math.abs(c.x - x), Math.abs(c.y - y)))) : 0) - (x - p.x) * dir;
+      const score = (x, y) => (colored.length ? 10 * Math.min(...colored.map((c) => Math.max(Math.abs(c.x - x), Math.abs(c.y - y)))) : 0) - (y - p.y) * dir;
       ranked = quiet.map((m, i) => ({ m, s: score(m.x, m.y), i })).sort((a, b) => a.s - b.s || a.i - b.i).map((o) => o.m);
     }
     const best = caps[0] || ranked[0];
@@ -514,7 +510,7 @@ function promoteArmyPawns(game) {
   for (const p of [...game.pieces]) {
     if (p.type !== 'P' || !isArmy(p.side)) continue;
     const far = CONFIG.armies[p.side].dir > 0 ? N - 1 : 0;
-    if (p.x !== far) continue;
+    if (p.y !== far) continue;
     if (CONFIG.pawnPromotion === 'queen') {
       p.type = 'Q';
       game.events.push({ t: 'promote', id: p.id, side: p.side, type: 'Q' });
@@ -726,12 +722,12 @@ function pickType(game, round, army) {
 }
 
 function spawnOne(game, army, type) {
-  const fx = CONFIG.armies[army].spawnFile;
+  const y = CONFIG.armies[army].spawnRank;
   const free = [];
-  for (let y = 0; y < N; y++) if (!game.pieces.some((p) => p.x === fx && p.y === y)) free.push(y);
+  for (let x = 0; x < N; x++) if (!game.pieces.some((p) => p.x === x && p.y === y)) free.push(x);
   if (!free.length) return null;
-  const y = free[Math.floor(nextRandom(game) * free.length)];
-  const p = addPiece(game, army, type, fx, y);
+  const x = free[Math.floor(nextRandom(game) * free.length)];
+  const p = addPiece(game, army, type, x, y);
   game.events.push({ t: 'spawn', piece: snap(p) });
   return p;
 }

@@ -42,10 +42,10 @@ export const CONFIG = {
   // Within the enemy turn, armies move in this order. Each army's pieces move
   // simultaneously; the next army then plans against the updated board.
   armyOrder: ['white', 'black'],
-  // White enters on the left edge and pushes right; black the mirror.
+  // White enters at the bottom (rank 1) and pushes up; black enters at the top and pushes down.
   armies: {
-    white: { spawnFile: 0, dir: +1 },
-    black: { spawnFile: 7, dir: -1 },
+    white: { spawnRank: 0, dir: +1 },
+    black: { spawnRank: 7, dir: -1 },
   },
 
   // A colored piece that captures a queen becomes a queen for its next `turns` turns
