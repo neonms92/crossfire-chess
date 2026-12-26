@@ -160,6 +160,26 @@ test('changing the difficulty mid-game survives undo and rebuilds from the histo
   assert.equal(u.game.spawnBonus, 10);
 });
 
+test('a saved table carries on with its undo and history, or from the bare state if the history no longer fits', () => {
+  const t = new Table(newGame(31, 4));
+  for (let i = 0; i < 6; i++) t.apply(firstMove(t.game));
+  const saved = JSON.parse(JSON.stringify(t.sync())); // as it comes back from storage
+  const r = Table.restore(saved);
+  assert.deepEqual(r.game, t.game);
+  assert.deepEqual(r.undo, t.undo);
+  assert.deepEqual(r.moves, t.moves);
+  for (const x of [t, r]) x.apply(firstMove(x.game));
+  assert.deepEqual(r.game, t.game);
+
+  for (const history of [null, { ...saved.history, moves: saved.history.moves.slice(1) }, { start: {}, moves: [{}] }]) {
+    const b = Table.restore({ state: saved.state, history });
+    assert.deepEqual(b.game, saved.state);
+    assert.deepEqual(b.moves, []);
+    assert.equal(b.info().undo, 0);
+    assert.ok(!b.apply(firstMove(b.game)).error);
+  }
+});
+
 test('replay frames keep their panic, sweat and intent; the game-over frame keeps the last ones seen', () => {
   const g = newGame(1);
   g.pieces = [
