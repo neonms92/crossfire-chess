@@ -35,6 +35,7 @@
     </section>
     <aside class="panel">
       <div id="turn" class="turn"></div>
+      <div id="netlost" class="netlost" role="status" hidden><span>Connection lost. Reconnecting…</span> <button id="netlost-solo">Play on alone</button></div>
       <div id="gameover" class="gameover hidden"></div>
       <div class="buttons">
         <button id="pass">Pass turn</button>
@@ -89,8 +90,10 @@
     <h2>📡 Network play</h2>
     <label class="netname">Your name <input id="netname" maxlength="20" placeholder="Player" autocomplete="nickname"></label>
     <div id="net-idle">
-      <button id="net-host" class="big">Host this game</button>
-      <p class="hint">Friends join the game as it stands. You choose which colors each of them moves.</p>
+      <div id="net-hostbox">
+        <button id="net-host" class="big">Host this game</button>
+        <p class="hint">Friends join the game as it stands. You choose which colors each of them moves.</p>
+      </div>
       <div class="joinrow">
         <input id="net-code" placeholder="Room code" maxlength="8" autocapitalize="characters" autocomplete="off" spellcheck="false">
         <button id="net-join">Join</button>

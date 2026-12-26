@@ -60,7 +60,17 @@ export class Net {
   get id() { return this.peer?.id; }
   static peerId(room) { return PREFIX + room; }
 
+  silence() { this.onJoin = this.onLeave = this.onClientData = this.onHostData = this.onLost = () => {}; }
+
+  /** Host: say goodbye, so guests know not to try to reconnect, then close once that has gone out. */
+  endRoom(msg) {
+    this.silence();
+    this.broadcast(msg);
+    setTimeout(() => this.close(), 500);
+  }
+
   close() {
+    this.silence();
     for (const c of this.clients.values()) { try { c.conn.close(); } catch { /* gone */ } }
     this.clients.clear();
     try { this.conn?.close(); } catch { /* gone */ }
@@ -93,16 +103,19 @@ export class Net {
     return new Promise((resolve, reject) => {
       const peer = this.peer = new Peer(undefined, peerOptions());
       let done = false;
-      const fail = (e) => { if (!done) { done = true; clearTimeout(timer); reject(e); } else this.onLost(); };
+      const fail = (e) => { if (!done) { done = true; clearTimeout(timer); reject(e); } };
       const timer = setTimeout(() => fail(new Error('timed out: the host may be unreachable from your network')), timeoutMs);
-      peer.on('error', fail);
+      // Once connected to the host, losing the signaling server doesn't matter to a guest.
+      peer.on('error', (e) => { if (done) console.warn('signaling:', e.type); else fail(e); });
       peer.on('open', () => {
         const conn = this.conn = peer.connect(Net.peerId(room), { label: 'rel', reliable: true, serialization: 'raw', metadata: meta || null });
         const rx = {};
-        conn.on('open', () => { done = true; clearTimeout(timer); resolve(); });
+        let open = false;
+        const lost = () => { if (open) { open = false; this.onLost(); } };
+        conn.on('open', () => { if (done) return; open = done = true; clearTimeout(timer); resolve(); });
         conn.on('data', (d) => take(rx, d, (m) => this.onHostData(m)));
-        conn.on('close', () => { if (done) this.onLost(); });
-        conn.on('error', fail);
+        conn.on('close', lost);
+        conn.on('error', (e) => { fail(e); lost(); });
       });
     });
   }

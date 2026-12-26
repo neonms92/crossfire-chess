@@ -43,6 +43,8 @@ let net = null;
 let room = '';
 let roster = [];     // [{ id, name, host, colors: [...] }], the host's list, mirrored to guests
 let waiting = false; // guest: a request is on its way to the host
+let lost = false;    // guest: the connection dropped and this screen is trying to get it back
+const seats = new Map(); // host: player key -> the colors they last had, for when they come back
 let undoInfo = { undo: 0, undoColor: null, undoAt: null, v: 0 };
 let latest = null;   // the state at the end of the last message (what a solo game resumes from)
 
@@ -161,7 +163,7 @@ function publish(msg) {
 // This screen's player tried to do something.
 function act(action) {
   if (role === 'guest') {
-    if (waiting) return;
+    if (waiting || lost) return;
     waiting = true;
     net.send({ t: 'req', action: { ...action, v: undoInfo.v } });
     render();
@@ -179,7 +181,7 @@ function restart(seed) {
 
 const myId = () => (role === 'guest' ? net && net.id : 'host');
 const colorsOf = (id) => new Set((roster.find((p) => p.id === id) || { colors: [] }).colors);
-const mayMove = (color) => role === 'solo' || (!!color && colorsOf(myId()).has(color));
+const mayMove = (color) => role === 'solo' || (!lost && !!color && colorsOf(myId()).has(color));
 const controllers = (color) => roster.filter((p) => p.colors.includes(color)).map((p) => (p.id === myId() ? 'you' : p.name));
 
 // ---------- board squares (static) ----------
@@ -833,7 +835,8 @@ function inviteLink() {
 
 function renderNet() {
   const live = role !== 'solo';
-  $('netbtn').classList.toggle('live', live);
+  $('netbtn').classList.toggle('live', live && !lost);
+  $('netlost').hidden = !lost;
   $('net-idle').hidden = live || !!net;
   $('net-live').hidden = !live;
   $('netname').disabled = live || !!net;
@@ -859,6 +862,7 @@ $('net-roster').addEventListener('change', (e) => {
   const p = roster.find((q) => q.id === box.dataset.id);
   if (!p) return;
   p.colors = COLORS.filter((c) => (c === box.dataset.color ? box.checked : p.colors.includes(c)));
+  if (p.key) seats.set(p.key, p.colors);
   sendRoster();
 });
 
@@ -868,8 +872,13 @@ function sendRoster() {
 }
 
 function goSolo(text) {
-  if (net) net.close();
+  if (net && role === 'host') net.endRoom({ t: 'bye' });
+  else if (net) net.close();
   net = null;
+  clearTimeout(retryTimer);
+  retryTimer = 0;
+  lost = false;
+  rememberRoom(null);
   if (role === 'guest') {
     table = new Table(cloneGame(latest || game));
     // Keep the history (for undo and replay) when it still leads to this position.
@@ -897,12 +906,21 @@ async function host() {
   for (let tries = 0; tries < 3; tries++) {
     room = randomRoom();
     net = new Net();
+    seats.clear();
     setStatus('Opening a room…');
     net.onJoin = (key, c) => {
-      roster.push({ id: key, name: cleanName(c.meta && c.meta.name), host: false, colors: [] });
+      const name = cleanName(c.meta && c.meta.name);
+      const id = typeof c.meta?.key === 'string' ? c.meta.key : '';
+      // A returning player gets their colors back. Their old connection may not have timed out yet.
+      const back = !!id && seats.has(id);
+      const old = id && roster.find((p) => p.key === id);
+      if (old) { roster = roster.filter((p) => p !== old); net.kick(old.id); }
+      const colors = back ? seats.get(id) : [];
+      if (id) seats.set(id, colors);
+      roster.push({ id: key, key: id, name, host: false, colors });
       net.sendTo(key, table.sync());
       sendRoster();
-      toast(`${cleanName(c.meta && c.meta.name)} joined`);
+      toast(`${name} ${back ? 'is back' : 'joined'}`);
     };
     net.onLeave = (key) => {
       const p = roster.find((q) => q.id === key);
@@ -934,42 +952,163 @@ async function host() {
   setStatus('Could not find a free room code. Try again.');
 }
 
+const cleanCode = (code) => String(code || '').toUpperCase().replace(/[^A-Z0-9]/g, '');
+
+// The room this tab is in as a guest, so a reload goes back to it.
+const ROOM_KEY = 'crossfire.room';
+function rememberRoom(r) {
+  try { if (r) sessionStorage.setItem(ROOM_KEY, JSON.stringify(r)); else sessionStorage.removeItem(ROOM_KEY); } catch (e) { /* storage blocked */ }
+}
+function rememberedRoom() {
+  try {
+    const r = JSON.parse(sessionStorage.getItem(ROOM_KEY));
+    return r && r.room ? { room: cleanCode(r.room), name: cleanName(r.name) } : null;
+  } catch (e) { return null; }
+}
+
+// A random key the host recognizes a returning player by. It outlives the tab, but two tabs open
+// at once are two players: each holds a lock on its key for as long as it is open.
+const PLAYER_KEY = 'crossfire.playerKey';
+let keyPromise = null;
+function holdKey(key) {
+  if (!navigator.locks) return Promise.resolve(false);
+  return new Promise((resolve) => {
+    // Wait a moment: after a reload the old page may still be letting go.
+    navigator.locks.request(`crossfire-player-${key}`, { signal: AbortSignal.timeout(400) }, () => { resolve(true); return new Promise(() => {}); })
+      .catch(() => resolve(false));
+  });
+}
+function playerKey() {
+  keyPromise ||= (async () => {
+    const saved = (store) => { try { return store().getItem(PLAYER_KEY); } catch (e) { return null; } };
+    const mine = saved(() => sessionStorage), shared = saved(() => localStorage);
+    let key = null;
+    for (const k of new Set([mine, shared])) if (k && !key && await holdKey(k)) key = k;
+    if (!key) {
+      key = [...crypto.getRandomValues(new Uint8Array(16))].map((b) => b.toString(16).padStart(2, '0')).join('');
+      holdKey(key);
+    }
+    try {
+      sessionStorage.setItem(PLAYER_KEY, key);
+      if (!shared) localStorage.setItem(PLAYER_KEY, key);
+    } catch (e) { /* storage blocked */ }
+    return key;
+  })();
+  return keyPromise;
+}
+
+// Connect to the host of `room`. Resolves false if the player left in the meantime.
+async function connect(name) {
+  const n = net = new Net();
+  n.onHostData = (m) => { if (net === n && m) fromHost(m); };
+  n.onLost = () => { if (net === n) connectionLost(); };
+  try {
+    const key = await playerKey();
+    if (net !== n) return false;
+    await n.join(room, { name, key });
+    if (net !== n) return false;
+  } catch (e) {
+    n.close();
+    if (net !== n) return false;
+    net = null;
+    throw e;
+  }
+  rememberRoom({ room, name });
+  return true;
+}
+
+function fromHost(m) {
+  if (m.t === 'bye') {
+    const text = 'The host left. You are playing on your own from here.';
+    goSolo(text);
+    toast(text);
+    return;
+  }
+  if (m.t === 'roster') { roster = m.players; render(); return; }
+  if (m.t === 'nack') { waiting = false; toast(m.reason); render(); return; }
+  if (!['play', 'undo', 'reset', 'sync', 'spawnBonus'].includes(m.t)) return;
+  if (rejoined && m.t === 'sync') {
+    rejoined = false;
+    // Back while watching the replay: carry on with it, unless the host has moved on to a new game.
+    if (replay) {
+      if (!newGameWaiting && JSON.stringify(m.state) !== JSON.stringify(latest)) offerNewGame();
+      return;
+    }
+  }
+  // The host started a new game while this player was replaying the last one: let them finish
+  // and offer a Join button (it asks the host for the game as it stands). Others just join.
+  if (m.t === 'reset' && replay && !newGameWaiting) { offerNewGame(); return; }
+  if (newGameWaiting && m.t !== 'sync') return;
+  if (m.t !== 'spawnBonus') waiting = false; // a setting change doesn't answer a request
+  show(m);
+}
+
+function offerNewGame() {
+  newGameWaiting = true;
+  toast('The host started a new game');
+  render();
+}
+
 async function join(code) {
-  code = String(code || '').toUpperCase().replace(/[^A-Z0-9]/g, '');
+  code = cleanCode(code);
   if (code.length < 3) { setStatus("Enter the host's room code"); return; }
   const name = cleanName($('netname').value);
   localStorage.setItem('crossfire-name', name);
   room = code;
-  net = new Net();
-  setStatus(`Connecting to ${code}…`);
-  net.onHostData = (m) => {
-    if (!m || role === 'solo' && m.t !== 'sync' && m.t !== 'roster') return;
-    if (m.t === 'roster') { roster = m.players; render(); return; }
-    if (m.t === 'nack') { waiting = false; toast(m.reason); render(); return; }
-    if (['play', 'undo', 'reset', 'sync', 'spawnBonus'].includes(m.t)) {
-      // The host started a new game while this player was replaying the last one: let them finish
-      // and offer a Join button (it asks the host for the game as it stands). Others just join.
-      if (m.t === 'reset' && replay && !newGameWaiting) { newGameWaiting = true; toast('The host started a new game'); render(); return; }
-      if (newGameWaiting && m.t !== 'sync') return;
-      if (m.t !== 'spawnBonus') waiting = false; // a setting change doesn't answer a request
-      show(m);
-    }
-  };
-  net.onLost = () => { if (role === 'guest') goSolo('The host left. You are playing on your own from here.'); };
   role = 'guest'; // messages may arrive as soon as the connection opens
+  setStatus(`Connecting to ${code}…`);
   try {
-    await net.join(code, { name });
+    if (!await connect(name)) return;
     setStatus('');
+    dlg.close();
+    toast(`Joined room ${room}`);
     render();
   } catch (e) {
     role = 'solo';
-    if (net) net.close();
-    net = null; room = '';
+    room = '';
     setStatus('Could not join: ' + (e && e.type === 'peer-unavailable' ? 'no room with that code' : ((e && (e.type || e.message)) || e)));
   }
 }
 
-$('netbtn').addEventListener('click', () => { renderNet(); dlg.showModal(); });
+// A guest whose connection drops keeps trying to get back until it works, the host ends the room,
+// or the player chooses to play on alone.
+const RETRY_MS = [1000, 2000, 4000, 8000, 15000];
+let retries = 0, retryTimer = 0;
+let rejoined = false; // just reconnected: the host's next sync is the game as it stands
+function connectionLost() {
+  net.close();
+  net = null;
+  lost = true;
+  waiting = false;
+  retries = 0;
+  setStatus('Connection lost. Reconnecting…');
+  retryLater();
+  render();
+}
+function retryLater() {
+  retryTimer = setTimeout(reconnect, RETRY_MS[Math.min(retries++, RETRY_MS.length - 1)]);
+}
+async function reconnect() {
+  clearTimeout(retryTimer);
+  retryTimer = 0;
+  try {
+    if (!await connect(cleanName($('netname').value))) return;
+    lost = false;
+    rejoined = true;
+    setStatus('');
+    toast('Reconnected');
+    render();
+  } catch (e) { retryLater(); }
+}
+// Back online, or back to this tab: don't sit out the rest of the wait.
+const retryNow = () => { if (retryTimer && !document.hidden) reconnect(); };
+window.addEventListener('online', retryNow);
+document.addEventListener('visibilitychange', retryNow);
+// The game goes away with the host's page, so guests shouldn't wait for it.
+window.addEventListener('pagehide', () => { if (role === 'host') net.broadcast({ t: 'bye' }); });
+$('netlost-solo').addEventListener('click', () => goSolo('Left the room.'));
+
+$('netbtn').addEventListener('click', () => { $('net-hostbox').hidden = false; renderNet(); dlg.showModal(); });
 $('setbtn').addEventListener('click', () => $('setdlg').showModal());
 $('helpbtn').addEventListener('click', () => $('helpdlg').showModal());
 $('logbtn').addEventListener('click', () => { $('logdlg').showModal(); renderLog(); $('log').scrollTop = 0; });
@@ -997,7 +1136,22 @@ $('netname').value = localStorage.getItem('crossfire-name') || '';
 table = new Table(newGame(seedFromUrl(), spawnBonus));
 show(table.sync());
 const joinCode = new URLSearchParams(location.search).get('join');
-if (joinCode) { $('net-code').value = joinCode.toUpperCase(); renderNet(); dlg.showModal(); }
+const lastRoom = rememberedRoom();
+if (lastRoom && (!joinCode || cleanCode(joinCode) === lastRoom.room)) {
+  // The page was reloaded (or the phone dropped the tab) while in a room: go back to it.
+  $('netname').value = lastRoom.name;
+  room = lastRoom.room;
+  role = 'guest';
+  lost = true;
+  setStatus('Reconnecting…');
+  reconnect();
+} else if (joinCode) {
+  // Invited: only joining makes sense, so no host button until they open the dialog themselves.
+  $('net-code').value = joinCode.toUpperCase();
+  $('net-hostbox').hidden = true;
+  renderNet();
+  dlg.showModal();
+}
 
 // Console/testing hook: crossfire.game to inspect, crossfire.load(state) to set up a position (solo or host).
 window.crossfire = {
